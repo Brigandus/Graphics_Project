@@ -1,0 +1,16 @@
+# Graphics_Project
+Graphics Project of trinity 2026 - 2027.
+Theme: Tracing the Unbounded World
+
+TODO:
+Create Basic features (Map, objects, Skybox)
+Create character movement (Create character placeholder until animation part)
+Create lighting and shadows
+Create animations (Use character to create animations. possible: idle, movement, key-activated)
+Create texture (Should do this before before lighting)
+Create raytracing (Last on list)
+
+Ideas:
+Endless city exploration.
+Backrooms type stuff
+Spooky hospital?
