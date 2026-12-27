@@ -14,3 +14,7 @@ Ideas:
 Endless city exploration.
 Backrooms type stuff
 Spooky hospital?
+
+
+NOTES:
+-needs to have the external folder found in previous labs. Unfortunately, i could not upload it, so please add it yourself when testing
