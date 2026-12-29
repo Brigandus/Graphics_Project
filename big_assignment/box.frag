@@ -1,163 +1,66 @@
-//#version 330 core
-
-//in vec3 color;
-//in vec3 worldPosition;
-//in vec3 worldNormal;
-//in vec4 fragmentLightSpacePosition;
-
-//out vec3 finalColor;
-
-//uniform vec3 lightPosition;
-//uniform vec3 lightIntensity;
-
-//uniform sampler2D shadowMap;
-
-//void main()
-//{
-//	//finalColor = color;
-//
-//	// TODO: lighting, tone mapping, gamma correction
-//    //C_out = C_surface(lightI/(4*PIE*DisSQ)(max(worldNormal,norm direction from surface to light))
-
-//    vec3 dis = (lightPosition-worldPosition);
-//    float disSQ = dot(dis,dis); //dot product of vector = vector squared
-
-//    vec3 normSur = normalize(worldNormal); //normalize makes it length of 1
-//    vec3 normLight = normalize(dis);
-
-//    float diffuse = max(dot(normSur,normLight),0.0); //decides amount of light based on angle
-//    //NOTE: calculations on blackboard makes it too dark for me
-//    vec3 rad = lightIntensity/(disSQ);                //deciddes light based on distance squared
-//
-//    vec3 linearColor = color*rad*diffuse;
-
-//    vec3 toneMapped = linearColor/(linearColor+vec3(1.0)); //reinhard tonemapping
-//    vec3 gammaCorrected = pow(toneMapped, vec3(1.1/2.2));
-    
-//    //SHADOW
-//    //convert lightSpacePos to texture Coords
-//    vec3 lightCoords = fragmentLightSpacePosition.xyz/fragmentLightSpacePosition.w;
-//    //depth texture uses coords in range from 0-1
-//    lightCoords = lightCoords *0.5 + 0.5; //convert from [-1,1] to [0,1]
-
-//    //compare depth vals
-//    //default = no additional darkening
-//    float shadow = 1.0;
-//    float existingDepth;
-
-//    //checks if fragment is inside lights viewing area
-//    if (lightCoords.x >= 0.0 && lightCoords.x <= 1.0 &&
-//        lightCoords.y >= 0.0 && lightCoords.y <= 1.0 &&
-//        lightCoords.z >= 0.0 && lightCoords.z <= 1.0)
-//    {
-//        //light is outside shadow map range
-
-//        //sample stored depth
-//        existingDepth = texture(shadowMap, lightCoords.xy).r;
-//        float depth = lightCoords.z;
-
-//        float bias = 0.005;
-        
-//        if(depth-bias > existingDepth)
-//        {
-//            shadow = 0.2;
-//        }
-//        else
-//        {
-//            shadow = 1.0;
-//        }
-//    }
-
-//    //add shadow
-//    finalColor = gammaCorrected * shadow;
-
-//   // finalColor = vec3(shadow);
-
-//}
 
 #version 330 core
+
+in vec4 fragmentLightSpacePosition;
+in vec3 worldPosition;
+in vec3 worldNormal;
 in vec3 color;
 in vec2 uv;
 
+uniform sampler2D shadowMap;
 uniform sampler2D textureSampler;
+uniform vec3 lightPosition;
+uniform vec3 lightIntensity;
+uniform vec3 lightDirection;
 
 out vec4 finalColor;
 
 void main() {
-    finalColor = texture(textureSampler, uv);
-}#version 330 core
+    vec3 tex = texture(textureSampler, uv).rgb ;
+    vec3 normal = normalize(worldNormal);
 
-in vec3 color;
-in vec3 worldPosition;
-in vec3 worldNormal;
-in vec4 fragmentLightSpacePosition;
+    vec3 vectorToLight = lightPosition - worldPosition;
+    float distToLight = length(vectorToLight);
 
-out vec3 finalColor;
+    vec3 light = normalize(vectorToLight);
+//AI-------------------------------------------
+    vec3 fromLightToFragment = normalize(worldPosition - lightPosition);
 
-uniform vec3 lightPosition;
-uniform vec3 lightIntensity;
+    float theta = dot(fromLightToFragment, normalize(lightDirection));
+    float innerCutoff = cos(radians(12.0));
+    float outerCutoff = cos(radians(20.0));
+    float cone = clamp(
+        (theta - outerCutoff) / (innerCutoff - outerCutoff),
+        0.0,
+        1.0
+    );
+//----------------------------------------
 
-uniform sampler2D shadowMap;
+//AI for formula because i cant remember
+    float attenuation = 1.0/(1.0+0.0014*distToLight + 0.000007 * distToLight * distToLight);
 
-void main()
-{
-	//finalColor = color;
+    float diffuse = max(dot(normal, light), 0.0);
 
-	// TODO: lighting, tone mapping, gamma correction
-    //C_out = C_surface(lightI/(4*PIE*DisSQ)(max(worldNormal,norm direction from surface to light))
-
-    vec3 dis = (lightPosition-worldPosition);
-    float disSQ = dot(dis,dis); //dot product of vector = vector squared
-
-    vec3 normSur = normalize(worldNormal); //normalize makes it length of 1
-    vec3 normLight = normalize(dis);
-
-    float diffuse = max(dot(normSur,normLight),0.0); //decides amount of light based on angle
-    //NOTE: calculations on blackboard makes it too dark for me
-    vec3 rad = lightIntensity/(disSQ);                //deciddes light based on distance squared
-
-    vec3 linearColor = color*rad*diffuse;
-
-    vec3 toneMapped = linearColor/(linearColor+vec3(1.0)); //reinhard tonemapping
-    vec3 gammaCorrected = pow(toneMapped, vec3(1.1/2.2));
+    vec3 ambient = 0.03*tex;
+    vec3 direct = cone * attenuation * lightIntensity * (diffuse*tex);
     
-    //SHADOW
-    //convert lightSpacePos to texture Coords
-    vec3 lightCoords = fragmentLightSpacePosition.xyz/fragmentLightSpacePosition.w;
-    //depth texture uses coords in range from 0-1
-    lightCoords = lightCoords *0.5 + 0.5; //convert from [-1,1] to [0,1]
 
-    //compare depth vals
-    //default = no additional darkening
+    //find shadow
+    vec3 projectedLight = fragmentLightSpacePosition.xyz/fragmentLightSpacePosition.w;
+    vec3 shadowCoords = projectedLight * 0.5 + 0.5;
+
+    //checks if light has hit object or not
     float shadow = 1.0;
-    float existingDepth;
-
-    //checks if fragment is inside lights viewing area
-    if (lightCoords.x >= 0.0 && lightCoords.x <= 1.0 &&
-        lightCoords.y >= 0.0 && lightCoords.y <= 1.0 &&
-        lightCoords.z >= 0.0 && lightCoords.z <= 1.0)
-    {
-        //light is outside shadow map range
-
-        //sample stored depth
-        existingDepth = texture(shadowMap, lightCoords.xy).r;
-        float depth = lightCoords.z;
-
-        float bias = 0.005;
-        
-        if(depth-bias > existingDepth)
-        {
+    if (shadowCoords.x >= 0.0 && shadowCoords.x <= 1.0 &&
+        shadowCoords.y >= 0.0 && shadowCoords.y <= 1.0 &&
+        shadowCoords.z >= 0.0 && shadowCoords.z <= 1.0) {
+        float storedDepth = texture(shadowMap, shadowCoords.xy).r;
+        float bias = 0.003;
+        if (shadowCoords.z - bias > storedDepth) {
             shadow = 0.2;
-        }
-        else
-        {
-            shadow = 1.0;
         }
     }
 
-    //add shadow
-    finalColor = gammaCorrected * shadow;
 
-   // finalColor = vec3(shadow);
-
+    finalColor = vec4(ambient + direct * shadow, 1.0);
 }
