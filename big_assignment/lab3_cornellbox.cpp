@@ -39,6 +39,7 @@ static void key_callback(GLFWwindow *window, int key, int scancode, int action, 
 static void cursor_callback(GLFWwindow *window, double xpos, double ypos);
 
 // OpenGL camera view parameters
+static bool f3_view = false;
 static glm::vec3 eye_center(0, 100, 0);
 static glm::vec3 lookat(278.0f, 273.0f, 280.0f); //centre of the box
 static glm::vec3 up(0.0f, 1.0f, 0.0f);
@@ -54,13 +55,15 @@ static bool firstMouse = true;
 static double lastMouseX = 0.0;
 static double lastMouseY = 0.0;
 //-----------------------------------------
+static float f3_val = 50.0f;
 
 // Lighting control 
-const glm::vec3 wave500(0.0f, 255.0f, 146.0f);
-const glm::vec3 wave600(255.0f, 190.0f, 0.0f);
-const glm::vec3 wave700(205.0f, 0.0f, 0.0f);
-static glm::vec3 lightIntensity = 5.0f * (8.0f * wave500 + 15.6f * wave600 + 18.4f * wave700);
-static glm::vec3 lightPosition(275.0f, 500.0f, 235.0f);
+//const glm::vec3 wave500(0.0f, 255.0f, 146.0f);
+//const glm::vec3 wave600(255.0f, 190.0f, 0.0f);
+//const glm::vec3 wave700(205.0f, 0.0f, 0.0f);
+static glm::vec3 lightIntensity = glm::vec3 (1.0f);
+static glm::vec3 lightPosition(0.0f, 100.0f, 0.0f);
+static glm::vec3 lightDirection(0.0f, 0.0f, -1.0f);
 
 //light POV
 glm::mat4 lightViewMatrix;
@@ -73,9 +76,10 @@ static int shadowMapWidth = 0;
 static int shadowMapHeight = 0;
 static GLuint shadowFBO;        //frame buffer
 static GLuint shadowDepthTexture;//depth cals from light POV
-
-//NOTE: AI suggestion - Separate shader program used only for the light-space depth pass.
+static bool shadowPass = false;
+static GLint depthMvpMatrixID = -1;
 static GLuint depthProgramID = 0;
+
 
 //Resolution of shadow map
 static int SHADOW_WIDTH = 1024;
@@ -86,9 +90,9 @@ static int SCALE = 100;
 
 
 //NOTE: AI suggestion - Parameters for the light's perspective projection.
-static float depthFoV = 90.0f;
+static float depthFoV = 45.0f;
 static float depthNear = 1.0f;
-static float depthFar = 800.0f;
+static float depthFar = 2500.0f;
 
 // Helper flag and function to save depth maps for debugging
 static bool saveDepth = false;
@@ -116,7 +120,6 @@ static GLuint LoadTextureTileBox(const char *texture_file_path) {
 
     return texture;
 }
-
 
 //AI suggestion------------------------------------------------
 static GLuint boxProgramID = 0;
@@ -448,6 +451,7 @@ struct Wall {
     float rotation;
     glm::vec3 scale;
 
+
 	// Refer to original Cornell Box data 
 	// from https://www.graphics.cornell.edu/online/box/data.html
     
@@ -638,8 +642,15 @@ struct Wall {
 	GLuint lightPositionID;
 	GLuint lightIntensityID;
 	GLuint programID;
+    GLuint lightDirectionID;
 
 	GLuint textureSamplerID;
+
+    //light
+    GLuint modelMatrixID;
+    GLuint normalMatrixID;
+    GLuint lightSpaceMatrixID;
+    GLuint shadowMapID;
 
 	void initialize(glm::vec3 position, glm::vec3 scale, float rotation) {
 
@@ -695,6 +706,12 @@ GL_STATIC_DRAW);
 		lightPositionID = glGetUniformLocation(programID, "lightPosition");
 		lightIntensityID = glGetUniformLocation(programID, "lightIntensity");
 
+        modelMatrixID = glGetUniformLocation(programID, "modelMatrix");
+        normalMatrixID = glGetUniformLocation(programID, "normalMatrix");
+        lightDirectionID = glGetUniformLocation(programID, "lightDirection");
+        lightSpaceMatrixID = glGetUniformLocation(programID, "lightSpaceMatrix");
+        shadowMapID = glGetUniformLocation(programID, "shadowMap");
+
         textureID = getTexture(0);
         textureSamplerID = glGetUniformLocation(programID,"textureSampler");
 	}
@@ -710,6 +727,30 @@ GL_STATIC_DRAW);
 	//	glBindTexture(GL_TEXTURE_2D, shadowDepthTexture);
 	//	GLint shadowMapID = glGetUniformLocation(programID, "shadowMap");
 	//	glUniform1i(shadowMapID, 0);
+        //render for shadow only when shadowPass = true
+        //draws object from its postion buffer and depth shader
+        if (shadowPass) {
+            glm::mat4 model = glm::mat4(1.0f);
+            model = glm::translate(model, position);
+            model = glm::rotate(model, glm::radians(rotation),
+                                glm::vec3(0.0f, 1.0f, 0.0f));
+            model = glm::scale(model, scale);
+
+            glm::mat4 mvp = cameraMatrix * parentMatrix * model;
+
+            glUseProgram(depthProgramID);
+            glBindVertexArray(vertexArrayID);
+            glUniformMatrix4fv(depthMvpMatrixID, 1, GL_FALSE, &mvp[0][0]);
+
+            glEnableVertexAttribArray(0);
+            glBindBuffer(GL_ARRAY_BUFFER, vertexBufferID);
+            glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexBufferID);
+            glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, nullptr);
+            glDisableVertexAttribArray(0);
+            return;
+        }
+
         glUseProgram(programID);
         glBindVertexArray(vertexArrayID);
 
@@ -734,9 +775,26 @@ GL_STATIC_DRAW);
         modelMatrix = glm::scale(modelMatrix, this->scale);
 
         // Set model-view-projection matrix
-		glm::mat4 mvp = cameraMatrix * parentMatrix * modelMatrix;
-    
+		glm::mat4 worldMatrix = parentMatrix * modelMatrix;
+        glm::mat4 mvp = cameraMatrix * worldMatrix;
+        glm::mat3 normalMatrix =glm::transpose(glm::inverse(glm::mat3(worldMatrix)));
+
         glUniformMatrix4fv(mvpMatrixID, 1, GL_FALSE, &mvp[0][0]);
+        glUniformMatrix4fv(modelMatrixID, 1, GL_FALSE, &worldMatrix[0][0]);
+        glUniformMatrix3fv(normalMatrixID, 1, GL_FALSE, &normalMatrix[0][0]);
+
+        glUniform3fv(lightPositionID, 1, &lightPosition[0]);
+        glUniform3fv(lightIntensityID, 1, &lightIntensity[0]);
+        glUniform3fv(lightDirectionID, 1, &lightDirection[0]);
+
+        glUniformMatrix4fv(lightSpaceMatrixID, 1, GL_FALSE, &lightSpaceMatrix[0][0]);
+
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, shadowDepthTexture);
+        glUniform1i(shadowMapID, 1);
+
+        glActiveTexture(GL_TEXTURE0);
+            
 
         //enable UV buffer and texture Sampler
         glEnableVertexAttribArray(3);
@@ -997,6 +1055,14 @@ struct Floor {
 
 	GLuint textureSamplerID;
 
+    //light
+    GLuint modelMatrixID;
+    GLuint normalMatrixID;
+    GLuint lightDirectionID;
+
+    GLuint lightSpaceMatrixID;
+    GLuint shadowMapID;
+
 	void initialize(glm::vec3 position, glm::vec3 scale, float rotation) {
 
         this->position = position;
@@ -1046,6 +1112,13 @@ GL_STATIC_DRAW);
 		lightPositionID = glGetUniformLocation(programID, "lightPosition");
 		lightIntensityID = glGetUniformLocation(programID, "lightIntensity");
 
+        modelMatrixID = glGetUniformLocation(programID, "modelMatrix");
+        normalMatrixID = glGetUniformLocation(programID, "normalMatrix");
+        lightDirectionID = glGetUniformLocation(programID, "lightDirection");
+
+        lightSpaceMatrixID = glGetUniformLocation(programID, "lightSpaceMatrix");
+        shadowMapID = glGetUniformLocation(programID, "shadowMap");
+
         textureID = getTexture(1);
         textureSamplerID = glGetUniformLocation(programID,"textureSampler");
 	}
@@ -1053,18 +1126,54 @@ GL_STATIC_DRAW);
 	//NOTE: AI suggestion - Extended this method to receive the light-space matrix for shadow lookup.
 	void render(glm::mat4 cameraMatrix, const glm::mat4& lightMatrix, const glm::mat4& parentMatrix) {
 
+        //render for shadow only when shadowPass = true
+        //draws object from its postion buffer and depth shader
+        if (shadowPass) {
+            glm::mat4 model = glm::mat4(1.0f);
+            model = glm::translate(model, position);
+            model = glm::rotate(model, glm::radians(rotation),
+                                glm::vec3(0.0f, 1.0f, 0.0f));
+            model = glm::scale(model, scale);
+
+            glm::mat4 mvp = cameraMatrix * parentMatrix * model;
+
+            glUseProgram(depthProgramID);
+            glBindVertexArray(vertexArrayID);
+            glUniformMatrix4fv(depthMvpMatrixID, 1, GL_FALSE, &mvp[0][0]);
+
+            glEnableVertexAttribArray(0);
+            glBindBuffer(GL_ARRAY_BUFFER, vertexBufferID);
+            glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexBufferID);
+            glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, nullptr);
+            glDisableVertexAttribArray(0);
+            return;
+        }
+
+		glUseProgram(programID);
+		glBindVertexArray(vertexArrayID);
+
         // transform model
         glm::mat4 modelMatrix = glm::mat4(1.0f);
         modelMatrix = glm::translate(modelMatrix ,position);
         modelMatrix = glm::rotate(modelMatrix, glm::radians(rotation), glm::vec3(0.0f, 1.0f, 0.0f));
         modelMatrix = glm::scale(modelMatrix, this->scale);
 
+        //world matrix
+        glm::mat4 worldMatrix = parentMatrix*modelMatrix;
+
         // Set model-view-projection matrix
-		glm::mat4 mvp = cameraMatrix * parentMatrix * modelMatrix;
+		glm::mat4 mvp = cameraMatrix * worldMatrix;
 
+        glm::mat3 normalMatrix = glm::transpose(glm::inverse(glm::mat3(worldMatrix)));
 
-		glUseProgram(programID);
-		glBindVertexArray(vertexArrayID);
+        glUniformMatrix4fv(mvpMatrixID, 1, GL_FALSE, &mvp[0][0]);
+        glUniformMatrix4fv(modelMatrixID, 1, GL_FALSE, &worldMatrix[0][0]);
+        glUniformMatrix3fv(normalMatrixID, 1, GL_FALSE, &normalMatrix[0][0]);
+
+        glUniform3fv(lightPositionID, 1, &lightPosition[0]);
+        glUniform3fv(lightIntensityID, 1, &lightIntensity[0]);
+        glUniform3fv(lightDirectionID, 1, &lightDirection[0]);
 
         glUniformMatrix4fv(mvpMatrixID, 1, GL_FALSE, &mvp[0][0]);
 
@@ -1092,6 +1201,14 @@ GL_STATIC_DRAW);
 
 		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexBufferID);
 
+        glUniformMatrix4fv(lightSpaceMatrixID, 1, GL_FALSE, &lightSpaceMatrix[0][0]);
+
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, shadowDepthTexture);
+        glUniform1i(shadowMapID, 1);
+
+        glActiveTexture(GL_TEXTURE0);
+
         //enable UV buffer and texture Sampler
         glEnableVertexAttribArray(3);
         glBindBuffer(GL_ARRAY_BUFFER, uvBufferID);
@@ -1102,15 +1219,6 @@ GL_STATIC_DRAW);
 
         glUniform1i(textureSamplerID, 0);
 
-		// Set model-view-projection matrix
-		//glm::mat4 mvp = cameraMatrix;
-		//glUniformMatrix4fv(mvpMatrixID, 1, GL_FALSE, &mvp[0][0]);
-
-		// Set light data 
-	//	glUniform3fv(lightPositionID, 1, &lightPosition[0]);
-	//	glUniform3fv(lightIntensityID, 1, &lightIntensity[0]);
-
-		// Draw the box
 		glDrawElements(
 			GL_TRIANGLES,      // mode
 			36,    			   // number of indices
@@ -1154,78 +1262,80 @@ GL_STATIC_DRAW);
 
 
 //shadow map outside of objects as all share shadowmap
-//void initializeShadowMap()
-//{
- //   // Create a shadowmap buffer and bind 
-//	glGenFramebuffers(1, &shadowFBO);
-//	glBindFramebuffer(GL_FRAMEBUFFER, shadowFBO);
+void initializeShadowMap()
+{
+    // Create a shadowmap buffer  
+	glGenFramebuffers(1, &shadowFBO);
 
 	// Create a depth texture buffer object to store		
-//	glGenTextures(1, &shadowDepthTexture);
-//	glBindTexture(GL_TEXTURE_2D, shadowDepthTexture);
+	glGenTextures(1, &shadowDepthTexture);
+	glBindTexture(GL_TEXTURE_2D, shadowDepthTexture);
     
     // Allocate storage for the depth texture
-//    glTexImage2D(GL_TEXTURE_2D,         //type of texture (2D)
-//                0,                      //Mipmap level
-//                GL_DEPTH_COMPONENT24,   //Internal storage format
-//                SHADOW_WIDTH,           //tex width
-//                SHADOW_HEIGHT,          //tex height
- //               0,                      //border (must be 0)
-//                GL_DEPTH_COMPONENT,     //type of pixel data
-//                GL_FLOAT,               //data type
-//                nullptr);               //initial pixel data
+    glTexImage2D(GL_TEXTURE_2D,         //type of texture (2D)
+                0,                      //Mipmap level
+                GL_DEPTH_COMPONENT24,   //Internal storage format
+                SHADOW_WIDTH,           //tex width
+                SHADOW_HEIGHT,          //tex height
+                0,                      //border (must be 0)
+                GL_DEPTH_COMPONENT,     //type of pixel data
+                GL_FLOAT,               //data type
+                nullptr);               //initial pixel data
 
 	//configuer texture filtering
-//    glTexParameteri(GL_TEXTURE_2D,          //type being configured
-//                    GL_TEXTURE_MIN_FILTER,  //controls filtering when texture appears smaller on screen
-//                    GL_NEAREST);            //selects value based on nearest texture pixel
-//    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST); //same but for when appears larger on screen
+    glTexParameteri(GL_TEXTURE_2D,          //type being configured
+                    GL_TEXTURE_MIN_FILTER,  //controls filtering when texture appears smaller on screen
+                    GL_NEAREST);            //selects value based on nearest texture pixel
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST); //same but for when appears larger on screen
 
     //configure texture wrapping
     //sample border color
-//    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER); //horizontal axis
-//    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER); //vertical axis
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER); //horizontal axis
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER); //vertical axis
     
     //helps prevent those outside shadowmap from creating shadows incorrectly
-//    float borderColor[] = { 1.0f, 1.0f, 1.0f, 1.0f };       //white with full opacity
-//    glTexParameterfv(   //sets texture paramter with floating vals
-//        GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, borderColor //sets border color to vals
-//    );
+    float borderColor[] = { 1.0f, 1.0f, 1.0f, 1.0f };       //white with full opacity
+    glTexParameterfv(   //sets texture paramter with floating vals
+        GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, borderColor //sets border color to vals
+    );
+
+    //bind shadow buffer
+    glBindFramebuffer(GL_FRAMEBUFFER, shadowFBO);
 
     // Attach the depth texture to the framebuffer
-//    glFramebufferTexture2D(
-//        GL_FRAMEBUFFER,         //destination frameBuffer
-//        GL_DEPTH_ATTACHMENT,    //connects to frameBuffer's depth attachtment'
-//        GL_TEXTURE_2D,          //says its 2D
-//        shadowDepthTexture,     //data that is being attatched
-//        0                       //mipmap 0
-//    );
+    glFramebufferTexture2D(
+        GL_FRAMEBUFFER,         //destination frameBuffer
+        GL_DEPTH_ATTACHMENT,    //connects to frameBuffer's depth attachtment'
+        GL_TEXTURE_2D,          //says its 2D
+        shadowDepthTexture,     //data that is being attatched
+        0                       //mipmap 0
+    );
 
     // No colour buffer is needed
     // ShadowMap does not neeed colour. only depth
-//    glDrawBuffer(GL_NONE);
-//    glReadBuffer(GL_NONE);
+    glDrawBuffer(GL_NONE);
+    glReadBuffer(GL_NONE);
 
     // Check that the framebuffer was created successfully
-//    if (glCheckFramebufferStatus(GL_FRAMEBUFFER)
-//        != GL_FRAMEBUFFER_COMPLETE)
-//    {
-//        std::cerr << "Shadow framebuffer is incomplete!"
-//                  << std::endl;
-//    }
-//    else
-//    {
- //       std::cout << "Shadow framebuffer created successfully!"
-//                  << std::endl;
-//    }
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER)
+        != GL_FRAMEBUFFER_COMPLETE)
+    {
+        std::cerr << "Shadow framebuffer is incomplete!"
+                  << std::endl;
+    }
+    else
+    {
+        std::cout << "Shadow framebuffer created successfully!"
+                  << std::endl;
+    }
 
     // Return to the normal screen framebuffer
-//    glBindFramebuffer(GL_FRAMEBUFFER, 0); 
+    glBindFramebuffer(GL_FRAMEBUFFER, 0); 
     // 2 frame buffers
     // 0 = renders cornell box
     // 1 = renders depth from light POV
     // ensures that intended framebuffer is altered/used.
-//}
+}
 
 //void renderShadowMap(
 //    CornellBox& b,
@@ -2053,26 +2163,14 @@ int main(void)
         std::cout << "Depth shader loaded successfully!" << std::endl;
     }
 
+    depthMvpMatrixID = glGetUniformLocation(depthProgramID, "MVP");
+    initializeShadowMap();
+
 	// Background
 	glClearColor(0.2f, 0.2f, 0.25f, 0.0f);
 
 	glEnable(GL_DEPTH_TEST);
-	glEnable(GL_CULL_FACE);
-
-    // Create the classical Cornell Box
-	//CornellBox b;
-	//b.initialize();
-
-    //creat shortBox
-    //Wall wall;
-    //wall.initialize(glm::vec3(250,250,0), glm::vec3(100,1,100), glm::radians(0.0f));
-
-    //Room2 module1;
-    //module1.initialize(glm::vec3(0,0,0),0);
-
-    //create tallBox
-    //TallBox tb;
-    //tb.initialize();
+	glDisable(GL_CULL_FACE);
 
 	// Camera setup
     glm::mat4 viewMatrix, projectionMatrix;
@@ -2092,12 +2190,6 @@ int main(void)
         depthNear,
         depthFar
     );
-
-    //lightProjectionMatrix = glm::ortho(
-    //-400.0f, 400.0f,
-    //-400.0f, 400.0f,
-    //1.0f, 1200.0f
-    //);
 
     lightSpaceMatrix = lightProjectionMatrix*lightViewMatrix;
 
@@ -2168,32 +2260,57 @@ int main(void)
         float currentFrame = static_cast<float>(glfwGetTime());
         float deltaTime = currentFrame - lastFrame;
         lastFrame = currentFrame;
-
         processMovement(deltaTime);
-        viewMatrix = glm::lookAt(eye_center, eye_center + cameraFront, up);
+        
+        if(f3_view)
+        {
+            glm::vec3 cameraOffset = -cameraFront * f3_val + up * (0.25f * f3_val);
+            viewMatrix = glm::lookAt(eye_center + cameraOffset, eye_center + cameraFront, up);
+        }
+        else
+        {
+            viewMatrix = glm::lookAt(eye_center, eye_center + cameraFront, up);
+        }
 //------------------------------------------------------------------
+        //update light pos to look where user is looking
+        lightPosition = eye_center;
+        lightDirection = cameraFront;
+        
+        //must update where shadow looks so it can follow along aswell
+        glm::vec3 shadowUp(0.0f, 1.0f, 0.0f);
+        if (std::abs(glm::dot(lightDirection, shadowUp)) > 0.99f) {
+            shadowUp = glm::vec3(0.0f, 0.0f, 1.0f);
+        }
 
 		glm::mat4 vp = projectionMatrix * viewMatrix;
 
         lightViewMatrix = glm::lookAt(
             lightPosition,
-            glm::vec3(278.0f, 0.0f, 278.0f), // Target on the floor
-            lightUp
+            lightPosition + lightDirection,
+            shadowUp
         );
-
-        //NOTE: AI suggestion - Recalculate the light-space matrix each frame because
-        // the keyboard and mouse callbacks can move the light.
         lightSpaceMatrix = lightProjectionMatrix * lightViewMatrix;
+    
+        //Render shadow map
+        glBindFramebuffer(GL_FRAMEBUFFER, shadowFBO);
+        glViewport(0, 0, SHADOW_WIDTH, SHADOW_HEIGHT);
+        glClear(GL_DEPTH_BUFFER_BIT);
 
-        //NOTE: AI suggestion - Pass 1 must happen before the camera render in pass 2.
-        //renderShadowMap(b, sb, tb);
+        shadowPass = true;
+        for (auto& roomVariant : rooms) {
+            std::visit([&](auto& room) {
+                room.render(lightSpaceMatrix, lightSpaceMatrix, glm::mat4(1.0f));
+            }, roomVariant);
+        }
+        shadowPass = false;
+
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, windowWidth, windowHeight);
 
         //NOTE: AI suggestion - Clear the default framebuffer before drawing the camera view.
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-        //NOTE: AI suggestion - Pass 2: render normally from the camera's point of view.
-		//wall.render(vp, lightSpaceMatrix);
-        //module1.render(vp, lightSpaceMatrix, glm::mat4(1.0f));
+
         int change = checkPos(eye_center, parentRoomPosition);
         switch(change)
         {
@@ -2315,7 +2432,12 @@ static void key_callback(GLFWwindow *window, int key, int scancode, int action, 
 	    
 	if (key == GLFW_KEY_SPACE && (action == GLFW_REPEAT || action == GLFW_PRESS)) 
     {
-        saveDepth = true;
+        if(f3_view){
+            f3_view = false;
+        }
+        else{
+            f3_view = true;
+        }
     }
 
 	if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS)
