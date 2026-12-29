@@ -25,12 +25,21 @@ static void key_callback(GLFWwindow *window, int key, int scancode, int action, 
 static void cursor_callback(GLFWwindow *window, double xpos, double ypos);
 
 // OpenGL camera view parameters
-static glm::vec3 eye_center(278, 273, -800);
+static glm::vec3 eye_center(0, 100, 0);
 static glm::vec3 lookat(278.0f, 273.0f, 280.0f); //centre of the box
 static glm::vec3 up(0.0f, 1.0f, 0.0f);
 static float FoV = 45.0f;
 static float zNear = 1.0f;
 static float zFar = 3000.0f; 
+
+//AI---------------------------------------
+static glm::vec3 cameraFront(0.0f, 0.0f, -1.0f);
+static float cameraYaw = 0.0f;
+static float cameraPitch = 0.0f;
+static bool firstMouse = true;
+static double lastMouseX = 0.0;
+static double lastMouseY = 0.0;
+//-----------------------------------------
 
 // Lighting control 
 const glm::vec3 wave500(0.0f, 255.0f, 146.0f);
@@ -92,6 +101,30 @@ static void saveDepthTexture(GLuint fbo, std::string filename) {
 
     stbi_write_png(filename.c_str(), width, height, channels, img.data(), width * channels);
 }
+
+//AI_------------------------------------------
+static void updateCameraFront()
+{
+    glm::vec3 direction(
+        std::cos(glm::radians(cameraYaw)) * std::cos(glm::radians(cameraPitch)),
+        std::sin(glm::radians(cameraPitch)),
+        std::sin(glm::radians(cameraYaw)) * std::cos(glm::radians(cameraPitch))
+    );
+    cameraFront = glm::normalize(direction);
+}
+
+static void processMovement(float deltaTime)
+{
+    const float speed = 250.0f * deltaTime;
+    glm::vec3 forward = glm::normalize(glm::vec3(cameraFront.x, 0.0f, cameraFront.z));
+    glm::vec3 right = glm::normalize(glm::cross(forward, up));
+
+    if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) eye_center += forward * speed;
+    if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) eye_center -= forward * speed;
+    if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) eye_center += right * speed;
+    if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) eye_center -= right * speed;
+}
+//AI--------------------------------------------
 
 struct CornellBox {
 
@@ -1243,10 +1276,7 @@ struct Room1 {
     glm::vec3 position;
     float rotation;
     
-    //room entrance/exit types 25(No. modules) positons 4 ways(north,south,eat,west)
-    int exit [3][2] = {{0,0}, {14,1}, {21,2}};
-    
-    //goes through each module of room and its angle
+    //AI suggestion. mixed array full of the structs of all modules
     std::vector<std::variant<Module1, Module2, Module3, Module4, Module5>> modules;
 
     void initialize(glm::vec3 position, float rotation)
@@ -1256,9 +1286,9 @@ struct Room1 {
 //AI-------------------------------------------------------
         ModuleConfig roomLayout[] = {
             //row1
-            {ModuleType::Module2, glm::vec3((SCALE*2)*2, 0, (SCALE*2)*2), 90},
+            {ModuleType::Module3, glm::vec3((SCALE*2)*2, 0, (SCALE*2)*2), 0},
             {ModuleType::Module3, glm::vec3((SCALE*2)*1, 0, (SCALE*2)*2), 270},
-            {ModuleType::Module3, glm::vec3((SCALE*2)*0, 0, (SCALE*2)*2), 270},
+            {ModuleType::Module2, glm::vec3((SCALE*2)*0, 0, (SCALE*2)*2), 90},
             //row2
             {ModuleType::Module3, glm::vec3((SCALE*2)*2, 0, (SCALE*2)*1), 90},
             {ModuleType::Module5, glm::vec3((SCALE*2)*1, 0, (SCALE*2)*1), 0},
@@ -1270,11 +1300,11 @@ struct Room1 {
             {ModuleType::Module2, glm::vec3((SCALE*2)*(-2), 0, (SCALE*2)*0), 0},
             //row4
             {ModuleType::Module4, glm::vec3((SCALE*2)*2, 0, (SCALE*2)*(-1)), 0},
-            {ModuleType::Module5, glm::vec3((SCALE*2)*1, 0, (SCALE*2)*(-1)), 0},
-            {ModuleType::Module2, glm::vec3((SCALE*2)*0, 0, (SCALE*2)*(-1)), 0},
+            {ModuleType::Module1, glm::vec3((SCALE*2)*1, 0, (SCALE*2)*(-1)), 0},
+            {ModuleType::Module1, glm::vec3((SCALE*2)*0, 0, (SCALE*2)*(-1)), 180},
             {ModuleType::Module4, glm::vec3((SCALE*2)*(-1), 0, (SCALE*2)*(-1)), 180},
             //row5
-            {ModuleType::Module2, glm::vec3((SCALE*2)*1, 0, (SCALE*2)*(-2)), 90}
+            {ModuleType::Module2, glm::vec3((SCALE*2)*0, 0, (SCALE*2)*(-2)), 90}
         };
 
         //make space for module
@@ -1319,24 +1349,372 @@ struct Room1 {
 //------------------------------------------------------
     }
 
-    void render(glm::mat4 cameraMatrix, const glm::mat4& lightMatrix)
+    void render(glm::mat4 cameraMatrix, const glm::mat4& lightMatrix, const glm::mat4& parentMatrix)
     {
         // Create the room's transformation matrix
         glm::mat4 roomMatrix = glm::mat4(1.0f);
-
         roomMatrix = glm::translate(roomMatrix, position);
-        roomMatrix = glm::rotate(
-            roomMatrix,
-            glm::radians(rotation),
-            glm::vec3(0.0f, 1.0f, 0.0f)
-        );
+        roomMatrix = glm::rotate(roomMatrix, glm::radians(rotation), glm::vec3(0.0f, 1.0f, 0.0f));
+
         roomMatrix = glm::translate(roomMatrix, -position);
+
+        glm::mat4 combinedMatrix = parentMatrix * roomMatrix;
 
         // Render every module
         for (auto& module : modules)
         {
             std::visit([&](auto& currentModule) {
-                currentModule.render(cameraMatrix, lightMatrix, roomMatrix);
+                currentModule.render(cameraMatrix, lightMatrix, combinedMatrix);
+            }, module);
+        }
+    }
+    void cleanup()
+    {
+        for (auto& module : modules)
+        {
+            std::visit([](auto& currentModule) {
+                currentModule.cleanup();
+            }, module);
+        }
+    }  
+};
+
+struct Room2 {
+    glm::vec3 position;
+    float rotation;
+    
+    //AI suggestion. mixed array full of the structs of all modules
+    std::vector<std::variant<Module1, Module2, Module3, Module4, Module5>> modules;
+
+    void initialize(glm::vec3 position, float rotation)
+    {
+        this->position = position;
+        this->rotation = rotation;
+//AI-------------------------------------------------------
+        ModuleConfig roomLayout[] = {
+            //row1
+            {ModuleType::Module3, glm::vec3((SCALE*2)*2, 0, (SCALE*2)*2), 0},
+            {ModuleType::Module2, glm::vec3((SCALE*2)*1, 0, (SCALE*2)*2), 0},
+            {ModuleType::Module3, glm::vec3((SCALE*2)*0, 0, (SCALE*2)*2), 180},
+            {ModuleType::Module3, glm::vec3((SCALE*2)*(-1), 0, (SCALE*2)*2), 0},
+            {ModuleType::Module3, glm::vec3((SCALE*2)*(-2), 0, (SCALE*2)*2), 270},
+            //row2
+            {ModuleType::Module2, glm::vec3((SCALE*2)*2, 0, (SCALE*2)*1), 90},
+            {ModuleType::Module5, glm::vec3((SCALE*2)*1, 0, (SCALE*2)*1), 0},
+            {ModuleType::Module5, glm::vec3((SCALE*2)*0, 0, (SCALE*2)*1), 90},
+            {ModuleType::Module2, glm::vec3((SCALE*2)*(-1), 0, (SCALE*2)*1), 90},
+            {ModuleType::Module1, glm::vec3((SCALE*2)*(-2), 0, (SCALE*2)*1), 90},
+            //row3
+            {ModuleType::Module1, glm::vec3((SCALE*2)*2, 0, (SCALE*2)*0), 0},
+            {ModuleType::Module5, glm::vec3((SCALE*2)*1, 0, (SCALE*2)*0), 90},
+            {ModuleType::Module5, glm::vec3((SCALE*2)*0, 0, (SCALE*2)*0), 0},
+            {ModuleType::Module1, glm::vec3((SCALE*2)*(-1), 0, (SCALE*2)*0), 90},
+            {ModuleType::Module5, glm::vec3((SCALE*2)*(-2), 0, (SCALE*2)*0), 0},
+            //row4
+            {ModuleType::Module1, glm::vec3((SCALE*2)*2, 0, (SCALE*2)*(-1)), 270},
+            {ModuleType::Module1, glm::vec3((SCALE*2)*1, 0, (SCALE*2)*(-1)), 0},
+            {ModuleType::Module1, glm::vec3((SCALE*2)*0, 0, (SCALE*2)*(-1)), 0},
+            {ModuleType::Module3, glm::vec3((SCALE*2)*(-1), 0, (SCALE*2)*(-1)), 180},
+            {ModuleType::Module3, glm::vec3((SCALE*2)*(-2), 0, (SCALE*2)*(-1)), 180},
+            //row5
+            {ModuleType::Module3, glm::vec3((SCALE*2)*2, 0, (SCALE*2)*(-2)), 90},
+            {ModuleType::Module1, glm::vec3((SCALE*2)*1, 0, (SCALE*2)*(-2)), 0},
+            {ModuleType::Module5, glm::vec3((SCALE*2)*0, 0, (SCALE*2)*(-2)), 0},
+            {ModuleType::Module1, glm::vec3((SCALE*2)*(-1), 0, (SCALE*2)*(-2)), 0},
+            {ModuleType::Module3, glm::vec3((SCALE*2)*(-2), 0, (SCALE*2)*(-2)), 180}
+        };
+
+        //make space for module
+        modules.reserve(std::size(roomLayout));
+
+        
+        // Go through every entry in the layout
+        for (const ModuleConfig& config : roomLayout)
+        {
+            // Create the correct module type
+            switch (config.type)
+            {
+                case ModuleType::Module1:
+                    modules.emplace_back(Module1{});
+                    break;
+
+                case ModuleType::Module2:
+                    modules.emplace_back(Module2{});
+                    break;
+
+                case ModuleType::Module3:
+                    modules.emplace_back(Module3{});
+                    break;
+
+                case ModuleType::Module4:
+                    modules.emplace_back(Module4{});
+                    break;
+                
+                case ModuleType::Module5:
+                    modules.emplace_back(Module5{});
+                    break;
+            }
+
+        // Initialise the module we just created
+            std::visit([&](auto& module) {
+                module.initialize(
+                    position + config.offset,
+                    config.rotation
+                );
+            }, modules.back());
+        }
+//------------------------------------------------------
+    }
+    void render(glm::mat4 cameraMatrix, const glm::mat4& lightMatrix, const glm::mat4& parentMatrix)
+    {
+        // Create the room's transformation matrix
+        glm::mat4 roomMatrix = glm::mat4(1.0f);
+        roomMatrix = glm::translate(roomMatrix, position);
+        roomMatrix = glm::rotate(roomMatrix, glm::radians(rotation), glm::vec3(0.0f, 1.0f, 0.0f));
+
+        roomMatrix = glm::translate(roomMatrix, -position);
+
+        glm::mat4 combinedMatrix = parentMatrix * roomMatrix;
+
+        // Render every module
+        for (auto& module : modules)
+        {
+            std::visit([&](auto& currentModule) {
+                currentModule.render(cameraMatrix, lightMatrix, combinedMatrix);
+            }, module);
+        }
+    }
+    void cleanup()
+    {
+        for (auto& module : modules)
+        {
+            std::visit([](auto& currentModule) {
+                currentModule.cleanup();
+            }, module);
+        }
+    }  
+};
+
+struct Room3 {
+    glm::vec3 position;
+    float rotation;
+    
+    //AI suggestion. mixed array full of the structs of all modules
+    std::vector<std::variant<Module1, Module2, Module3, Module4, Module5>> modules;
+
+    void initialize(glm::vec3 position, float rotation)
+    {
+        this->position = position;
+        this->rotation = rotation;
+//AI-------------------------------------------------------
+        ModuleConfig roomLayout[] = {
+            //row1
+            {ModuleType::Module3, glm::vec3((SCALE*2)*2, 0, (SCALE*2)*2), 0},
+            {ModuleType::Module2, glm::vec3((SCALE*2)*1, 0, (SCALE*2)*2), 0},
+            {ModuleType::Module3, glm::vec3((SCALE*2)*0, 0, (SCALE*2)*2), 180},
+            {ModuleType::Module1, glm::vec3((SCALE*2)*(-1), 0, (SCALE*2)*2), 180},
+            {ModuleType::Module3, glm::vec3((SCALE*2)*(-2), 0, (SCALE*2)*2), 270},
+            //row2
+            {ModuleType::Module3, glm::vec3((SCALE*2)*2, 0, (SCALE*2)*1), 90},
+            {ModuleType::Module5, glm::vec3((SCALE*2)*1, 0, (SCALE*2)*1), 0},
+            {ModuleType::Module5, glm::vec3((SCALE*2)*0, 0, (SCALE*2)*1), 0},
+            {ModuleType::Module1, glm::vec3((SCALE*2)*(-1), 0, (SCALE*2)*1), 90},
+            {ModuleType::Module1, glm::vec3((SCALE*2)*(-2), 0, (SCALE*2)*1), 90},
+            //row3
+            {ModuleType::Module1, glm::vec3((SCALE*2)*2, 0, (SCALE*2)*0), 90},
+            {ModuleType::Module1, glm::vec3((SCALE*2)*1, 0, (SCALE*2)*0), 90},
+            {ModuleType::Module1, glm::vec3((SCALE*2)*0, 0, (SCALE*2)*0), 90},
+            {ModuleType::Module3, glm::vec3((SCALE*2)*(-1), 0, (SCALE*2)*0), 270},
+            {ModuleType::Module1, glm::vec3((SCALE*2)*(-2), 0, (SCALE*2)*0), 180},
+            //row4
+            {ModuleType::Module2, glm::vec3((SCALE*2)*2, 0, (SCALE*2)*(-1)), 90},
+            {ModuleType::Module1, glm::vec3((SCALE*2)*1, 0, (SCALE*2)*(-1)), 90},
+            {ModuleType::Module5, glm::vec3((SCALE*2)*0, 0, (SCALE*2)*(-1)), 0},
+            {ModuleType::Module5, glm::vec3((SCALE*2)*(-1), 0, (SCALE*2)*(-1)), 0},
+            {ModuleType::Module2, glm::vec3((SCALE*2)*(-2), 0, (SCALE*2)*(-1)), 90},
+            //row5
+            {ModuleType::Module3, glm::vec3((SCALE*2)*2, 0, (SCALE*2)*(-2)), 90},
+            {ModuleType::Module3, glm::vec3((SCALE*2)*1, 0, (SCALE*2)*(-2)), 180},
+            {ModuleType::Module1, glm::vec3((SCALE*2)*0, 0, (SCALE*2)*(-2)), 90},
+            {ModuleType::Module1, glm::vec3((SCALE*2)*(-1), 0, (SCALE*2)*(-2)), 0},
+            {ModuleType::Module3, glm::vec3((SCALE*2)*(-2), 0, (SCALE*2)*(-2)), 180}
+        };
+
+        //make space for module
+        modules.reserve(std::size(roomLayout));
+
+        
+        // Go through every entry in the layout
+        for (const ModuleConfig& config : roomLayout)
+        {
+            // Create the correct module type
+            switch (config.type)
+            {
+                case ModuleType::Module1:
+                    modules.emplace_back(Module1{});
+                    break;
+
+                case ModuleType::Module2:
+                    modules.emplace_back(Module2{});
+                    break;
+
+                case ModuleType::Module3:
+                    modules.emplace_back(Module3{});
+                    break;
+
+                case ModuleType::Module4:
+                    modules.emplace_back(Module4{});
+                    break;
+                
+                case ModuleType::Module5:
+                    modules.emplace_back(Module5{});
+                    break;
+            }
+
+        // Initialise the module we just created
+            std::visit([&](auto& module) {
+                module.initialize(
+                    position + config.offset,
+                    config.rotation
+                );
+            }, modules.back());
+        }
+//------------------------------------------------------
+    }
+
+    void render(glm::mat4 cameraMatrix, const glm::mat4& lightMatrix, const glm::mat4& parentMatrix)
+    {
+        // Create the room's transformation matrix
+        glm::mat4 roomMatrix = glm::mat4(1.0f);
+        roomMatrix = glm::translate(roomMatrix, position);
+        roomMatrix = glm::rotate(roomMatrix, glm::radians(rotation), glm::vec3(0.0f, 1.0f, 0.0f));
+
+        roomMatrix = glm::translate(roomMatrix, -position);
+
+        glm::mat4 combinedMatrix = parentMatrix * roomMatrix;
+
+        // Render every module
+        for (auto& module : modules)
+        {
+            std::visit([&](auto& currentModule) {
+                currentModule.render(cameraMatrix, lightMatrix, combinedMatrix);
+            }, module);
+        }
+    }
+    void cleanup()
+    {
+        for (auto& module : modules)
+        {
+            std::visit([](auto& currentModule) {
+                currentModule.cleanup();
+            }, module);
+        }
+    }  
+};
+
+struct Room4 {
+    glm::vec3 position;
+    float rotation;
+    
+    //AI suggestion. mixed array full of the structs of all modules
+    std::vector<std::variant<Module1, Module2, Module3, Module4, Module5>> modules;
+
+    void initialize(glm::vec3 position, float rotation)
+    {
+        this->position = position;
+        this->rotation = rotation;
+//AI-------------------------------------------------------
+        ModuleConfig roomLayout[] = {
+            //row1
+            {ModuleType::Module3, glm::vec3((SCALE*2)*2, 0, (SCALE*2)*2), 0},
+            {ModuleType::Module2, glm::vec3((SCALE*2)*1, 0, (SCALE*2)*2), 0},
+            {ModuleType::Module1, glm::vec3((SCALE*2)*0, 0, (SCALE*2)*2), 0},
+            {ModuleType::Module2, glm::vec3((SCALE*2)*(-1), 0, (SCALE*2)*2), 0},
+            {ModuleType::Module3, glm::vec3((SCALE*2)*(-2), 0, (SCALE*2)*2), 270},
+            //row2
+            {ModuleType::Module3, glm::vec3((SCALE*2)*2, 0, (SCALE*2)*1), 90},
+            {ModuleType::Module1, glm::vec3((SCALE*2)*1, 0, (SCALE*2)*1), 90},
+            {ModuleType::Module5, glm::vec3((SCALE*2)*0, 0, (SCALE*2)*1), 0},
+            {ModuleType::Module1, glm::vec3((SCALE*2)*(-1), 0, (SCALE*2)*1), 0},
+            {ModuleType::Module1, glm::vec3((SCALE*2)*(-2), 0, (SCALE*2)*1), 90},
+            //row3
+            {ModuleType::Module1, glm::vec3((SCALE*2)*2, 0, (SCALE*2)*0), 90},
+            {ModuleType::Module1, glm::vec3((SCALE*2)*1, 0, (SCALE*2)*0), 90},
+            {ModuleType::Module1, glm::vec3((SCALE*2)*0, 0, (SCALE*2)*0), 90},
+            {ModuleType::Module1, glm::vec3((SCALE*2)*(-1), 0, (SCALE*2)*0), 90},
+            {ModuleType::Module5, glm::vec3((SCALE*2)*(-2), 0, (SCALE*2)*0), 0},
+            //row4
+            {ModuleType::Module2, glm::vec3((SCALE*2)*2, 0, (SCALE*2)*(-1)), 90},
+            {ModuleType::Module3, glm::vec3((SCALE*2)*1, 0, (SCALE*2)*(-1)), 180},
+            {ModuleType::Module1, glm::vec3((SCALE*2)*0, 0, (SCALE*2)*(-1)), 90},
+            {ModuleType::Module1, glm::vec3((SCALE*2)*(-1), 0, (SCALE*2)*(-1)), 90},
+            {ModuleType::Module1, glm::vec3((SCALE*2)*(-2), 0, (SCALE*2)*(-1)), 90},
+            //row5
+            {ModuleType::Module3, glm::vec3((SCALE*2)*2, 0, (SCALE*2)*(-2)), 90},
+            {ModuleType::Module1, glm::vec3((SCALE*2)*1, 0, (SCALE*2)*(-2)), 0},
+            {ModuleType::Module1, glm::vec3((SCALE*2)*0, 0, (SCALE*2)*(-2)), 90},
+            {ModuleType::Module1, glm::vec3((SCALE*2)*(-1), 0, (SCALE*2)*(-2)), 0},
+            {ModuleType::Module3, glm::vec3((SCALE*2)*(-2), 0, (SCALE*2)*(-2)), 180}
+        };
+
+        //make space for module
+        modules.reserve(std::size(roomLayout));
+
+        
+        // Go through every entry in the layout
+        for (const ModuleConfig& config : roomLayout)
+        {
+            // Create the correct module type
+            switch (config.type)
+            {
+                case ModuleType::Module1:
+                    modules.emplace_back(Module1{});
+                    break;
+
+                case ModuleType::Module2:
+                    modules.emplace_back(Module2{});
+                    break;
+
+                case ModuleType::Module3:
+                    modules.emplace_back(Module3{});
+                    break;
+
+                case ModuleType::Module4:
+                    modules.emplace_back(Module4{});
+                    break;
+                
+                case ModuleType::Module5:
+                    modules.emplace_back(Module5{});
+                    break;
+            }
+
+        // Initialise the module we just created
+            std::visit([&](auto& module) {
+                module.initialize(
+                    position + config.offset,
+                    config.rotation
+                );
+            }, modules.back());
+        }
+//------------------------------------------------------
+    }
+
+    void render(glm::mat4 cameraMatrix, const glm::mat4& lightMatrix, const glm::mat4& parentMatrix)
+    {
+        // Create the room's transformation matrix
+        glm::mat4 roomMatrix = glm::mat4(1.0f);
+        roomMatrix = glm::translate(roomMatrix, position);
+        roomMatrix = glm::rotate(roomMatrix, glm::radians(rotation), glm::vec3(0.0f, 1.0f, 0.0f));
+
+        roomMatrix = glm::translate(roomMatrix, -position);
+
+        glm::mat4 combinedMatrix = parentMatrix * roomMatrix;
+
+        // Render every module
+        for (auto& module : modules)
+        {
+            std::visit([&](auto& currentModule) {
+                currentModule.render(cameraMatrix, lightMatrix, combinedMatrix);
             }, module);
         }
     }
@@ -1380,6 +1758,7 @@ int main(void)
 	glfwSetKeyCallback(window, key_callback);
 
 	glfwSetCursorPosCallback(window, cursor_callback);
+    glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
 
 	// Load OpenGL functions, gladLoadGL returns the loaded version, 0 on error.
 	int version = gladLoadGL(glfwGetProcAddress);
@@ -1425,8 +1804,8 @@ int main(void)
     //Wall wall;
     //wall.initialize(glm::vec3(250,250,0), glm::vec3(100,1,100), glm::radians(0.0f));
 
-    Room1 module1;
-    module1.initialize(glm::vec3(250,250,0),0);
+    Room2 module1;
+    module1.initialize(glm::vec3(0,0,0),0);
 
     //create tallBox
     //TallBox tb;
@@ -1461,9 +1840,25 @@ int main(void)
 
     glEnable(GL_DEPTH_TEST);
 
+//AI-----------------------------------------------------------------
+    glm::vec3 initialDirection = glm::normalize(lookat - eye_center);
+    cameraYaw = glm::degrees(std::atan2(initialDirection.z, initialDirection.x));
+    cameraPitch = glm::degrees(std::asin(initialDirection.y));
+    updateCameraFront();
+//--------------------------------------------------------------------
+
 	do
 	{
-		viewMatrix = glm::lookAt(eye_center, lookat, up);
+//AI----------------------------------------------------------------
+		static float lastFrame = static_cast<float>(glfwGetTime());
+        float currentFrame = static_cast<float>(glfwGetTime());
+        float deltaTime = currentFrame - lastFrame;
+        lastFrame = currentFrame;
+
+        processMovement(deltaTime);
+        viewMatrix = glm::lookAt(eye_center, eye_center + cameraFront, up);
+//------------------------------------------------------------------
+
 		glm::mat4 vp = projectionMatrix * viewMatrix;
 
         lightViewMatrix = glm::lookAt(
@@ -1484,7 +1879,7 @@ int main(void)
 
         //NOTE: AI suggestion - Pass 2: render normally from the camera's point of view.
 		//wall.render(vp, lightSpaceMatrix);
-        module1.render(vp, lightSpaceMatrix);//, glm::mat4(1.0f));
+        module1.render(vp, lightSpaceMatrix, glm::mat4(1.0f));
 
 		// Swap buffers
 		glfwSwapBuffers(window);
@@ -1538,16 +1933,6 @@ static void key_callback(GLFWwindow *window, int key, int scancode, int action, 
 	{
 		eye_center.x += 20.0f;
 	}
-
-	if (key == GLFW_KEY_W && (action == GLFW_REPEAT || action == GLFW_PRESS))
-	{
-		lightPosition.z -= 20.0f;
-	}
-
-	if (key == GLFW_KEY_S && (action == GLFW_REPEAT || action == GLFW_PRESS))
-	{
-		lightPosition.z += 20.0f;
-	}
 	    
 	if (key == GLFW_KEY_SPACE && (action == GLFW_REPEAT || action == GLFW_PRESS)) 
     {
@@ -1558,22 +1943,49 @@ static void key_callback(GLFWwindow *window, int key, int scancode, int action, 
 		glfwSetWindowShouldClose(window, GL_TRUE);
 }
 
-static void cursor_callback(GLFWwindow *window, double xpos, double ypos) {
-	if (xpos < 0 || xpos >= windowWidth || ypos < 0 || ypos > windowHeight) 
-		return;
+//AI-------------------------------------
+static void cursor_callback(GLFWwindow* window, double xpos, double ypos)
+{
+    if (firstMouse) {
+        lastMouseX = xpos;
+        lastMouseY = ypos;
+        firstMouse = false;
+        return;
+    }
+
+    float xoffset = static_cast<float>(xpos - lastMouseX);
+    float yoffset = static_cast<float>(lastMouseY - ypos);
+    lastMouseX = xpos;
+    lastMouseY = ypos;
+
+    const float sensitivity = 0.1f;
+    cameraYaw += xoffset * sensitivity;
+    cameraPitch = glm::clamp(cameraPitch + yoffset * sensitivity, -89.0f, 89.0f);
+    updateCameraFront();
+}
+//---------------------------------------------------------------------
+
+//static void cursor_callback(GLFWwindow *window, double xpos, double ypos) {
+//	if (xpos < 0 || xpos >= windowWidth || ypos < 0 || ypos > windowHeight) 
+//		return;
 
 	// Normalize to [0, 1] 
-	float x = xpos / windowWidth;
-	float y = ypos / windowHeight;
+//	float x = xpos / windowWidth;
+//	float y = ypos / windowHeight;
 
 	// To [-1, 1] and flip y up 
-	x = x * 2.0f - 1.0f;
-	y = 1.0f - y * 2.0f;
+//	x = x * 2.0f - 1.0f;
+//	y = 1.0f - y * 2.0f;
 
-	const float scale = 250.0f;
-	lightPosition.x = 278 - x * scale;
-	lightPosition.y = y * scale + 278;
+//    const float scale = 250.0f;
+//    lookat = glm::vec3(278.0f - x * scale,
+  //                     278.0f + y * scale,
+    //                   280.0f);
+
+	//const float scale = 250.0f;
+	//lightPosition.x = 278 - x * scale;
+	//lightPosition.y = y * scale + 278;
     //lightPosition.z = 275;
 
 	//std::cout << lightPosition.x << " " << lightPosition.y << " " << lightPosition.z << std::endl;
-}
+//}
