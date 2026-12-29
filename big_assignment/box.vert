@@ -1,30 +1,51 @@
-#version 330 core
+//#version 330 core
 
 // Input
-layout(location = 0) in vec3 vertexPosition;
-layout(location = 1) in vec3 vertexColor;
-layout(location = 2) in vec3 vertexNormal;
+//layout(location = 0) in vec3 vertexPosition;
+//layout(location = 1) in vec3 vertexColor;
+//layout(location = 2) in vec3 vertexNormal;
 
 // Output data, to be interpolated for each fragment
-out vec3 color;
-out vec3 worldPosition;
-out vec3 worldNormal;
-out vec4 fragmentLightSpacePosition;
+//out vec3 color;
+//out vec3 worldPosition;
+//out vec3 worldNormal;
+//out vec4 fragmentLightSpacePosition;
+
+//uniform mat4 MVP;
+//uniform mat4 lightSpaceMatrix;
+
+//void main() {
+    // Transform vertex
+//    gl_Position =  MVP * vec4(vertexPosition, 1);
+    
+    // Pass vertex color to the fragment shader
+//    color = vertexColor;
+
+    // World-space geometry 
+//    worldPosition = vertexPosition;
+//    worldNormal = vertexNormal;
+
+    // light pov
+//    fragmentLightSpacePosition = lightSpaceMatrix * vec4(worldPosition, 1.0);
+//}
+
+#version 330 core
+layout(location = 0) in vec3 position;
+layout(location = 1) in vec3 vertexColor;
+
+layout(location = 3) in vec2 vertexUV;
 
 uniform mat4 MVP;
-uniform mat4 lightSpaceMatrix;
+out vec3 color;
+out vec2 uv;
 
 void main() {
     // Transform vertex
-    gl_Position =  MVP * vec4(vertexPosition, 1);
+    gl_Position = MVP * vec4(position, 1.0);
     
     // Pass vertex color to the fragment shader
     color = vertexColor;
 
-    // World-space geometry 
-    worldPosition = vertexPosition;
-    worldNormal = vertexNormal;
-
-    // light pov
-    fragmentLightSpacePosition = lightSpaceMatrix * vec4(worldPosition, 1.0);
+    // TODO: Pass UV to the fragment shader  
+    uv = vertexUV; 
 }
